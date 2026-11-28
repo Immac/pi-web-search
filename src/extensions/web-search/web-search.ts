@@ -39,8 +39,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve) => { setTimeout(() => resolve(), ms); });
 }
 
-function normalizeUrl(rawUrl: string): string {
-  const parsed = new URL(rawUrl.trim());
+/**
+ * Accept bare hosts (`example.com`, `localhost:8777`, `en.wikipedia.org/wiki/X`)
+ * by assuming https, while still rejecting real non-http schemes (`ftp:`, `file:`,
+ * `mailto:`). The discriminator is whether the token before the first `:` looks
+ * like a hostname — otherwise `localhost:8777` and `example.com:8080/x` parse as
+ * (bogus) schemes, which is what made `open_url` answer `Invalid URL` for them.
+ */
+export function normalizeUrl(rawUrl: string): string {
+  const raw = rawUrl.trim();
+  if (!raw) throw new Error("URL is required.");
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(raw);
+  const scheme = schemeMatch?.[1];
+  const looksLikeHost =
+    scheme !== undefined &&
+    (scheme.includes(".") || /^localhost$/i.test(scheme) || /^\d+$/.test(scheme));
+  const candidate =
+    scheme === undefined || looksLikeHost
+      ? raw.startsWith("//")
+        ? `https:${raw}`
+        : `https://${raw}`
+      : raw;
+  const parsed = new URL(candidate);
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error("Only http and https URLs are supported.");
   }
@@ -975,6 +995,11 @@ async function fetchWithFallback(
   const cached = cacheRead(url);
   if (cached) return cached;
 
+  // A static-fetch result that is only an unrendered JS shell is held back as
+  // a last resort: the renderers get first refusal, and we only surface this
+  // text if every one of them fails (better than reporting total failure).
+  let staticFallback: ToolOutput | undefined;
+
   // ── For web_search, try search backends → static fetch → renderers ──
   if (toolName === "web_search") {
     const query = extractQueryFromUrl(url);
@@ -1051,26 +1076,29 @@ async function fetchWithFallback(
       // Skip when searxng already succeeded (search URLs don't need static-fetch).
       if (!searxngSucceeded) {
         const staticResult = await tryStaticFetch(url, toolName);
-        if (staticResult) {
+        if (staticResult && staticResult.details.thin !== true) {
           cacheWrite(url, staticResult);
           return staticResult;
         }
+        if (staticResult) staticFallback = staticResult;
       }
     } else {
       // open_url or search URL without a parseable query: try static fetch first
       const staticResult = await tryStaticFetch(url, toolName);
-      if (staticResult) {
+      if (staticResult && staticResult.details.thin !== true) {
         cacheWrite(url, staticResult);
         return staticResult;
       }
+      if (staticResult) staticFallback = staticResult;
     }
   } else {
     // open_url: try static fetch before heavy renderers
     const staticResult = await tryStaticFetch(url, toolName);
-    if (staticResult) {
+    if (staticResult && staticResult.details.thin !== true) {
       cacheWrite(url, staticResult);
       return staticResult;
     }
+    if (staticResult) staticFallback = staticResult;
   }
 
   // ── Lightpanda ───────────────────────────────────────────────────────
@@ -1100,7 +1128,12 @@ async function fetchWithFallback(
     return pwResult;
   }
 
-  // ── All failed — write negative cache entry ──────────────────────────
+  // ── All failed — a held-back shell beats reporting total failure ─────
+  if (staticFallback) {
+    cacheWrite(url, staticFallback);
+    return staticFallback;
+  }
+
   cacheWriteFailure(url);
 
   if (!lpAvailable) {
@@ -1128,6 +1161,23 @@ export function extractRedirectTarget(html: string): string | undefined {
   return undefined;
 }
 
+/**
+ * True when the server sent a client-rendered shell: the HTML carries real
+ * script but strips down to almost no text. Returning that as-is is how
+ * `open_url` answered "SPA test" (a bare <title>) for a page whose content
+ * only exists after JS runs — silently wrong rather than absent.
+ *
+ * False positives are harmless: a short-but-genuine static page with an
+ * analytics script just falls through to the renderers, which return the same
+ * text. False negatives are the bug we are fixing.
+ */
+export function isLikelyClientRendered(html: string, text: string): boolean {
+  if (text.trim().length >= 400) return false; // plenty of static content
+  let scriptBytes = 0;
+  for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) scriptBytes += m[1].length;
+  return scriptBytes >= 50;
+}
+
 async function tryStaticFetch(url: string, toolName: string, hop = 0): Promise<ToolOutput | undefined> {
   try {
     const res = await fetchWithTimeout(url, 15_000, {
@@ -1147,9 +1197,14 @@ async function tryStaticFetch(url: string, toolName: string, hop = 0): Promise<T
         if (followed) return followed;
       }
     }
+    const text = htmlToMarkdown(html);
+    // Thin + script-heavy: this is an unrendered shell. Flag it so the caller
+    // tries the real renderers first and only falls back to this text if every
+    // renderer fails — never present it as the page.
+    const thin = isLikelyClientRendered(html, text);
     return {
-      content: [{ type: "text", text: makeResultText(toolName, url, truncatePageDump(htmlToMarkdown(html))) }],
-      details: { url, rendered: true, backend: "static-fetch" },
+      content: [{ type: "text", text: makeResultText(toolName, url, truncatePageDump(text)) }],
+      details: { url, rendered: true, backend: "static-fetch", ...(thin ? { thin } : {}) },
     };
   } catch {
     return undefined;

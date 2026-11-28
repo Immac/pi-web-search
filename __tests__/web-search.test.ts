@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { parseMcpResponse, isCoolingDown, noteRateLimit, hasSearchResults } from "../src/extensions/web-search/web-search";
+import { parseMcpResponse, isCoolingDown, noteRateLimit, hasSearchResults, normalizeUrl, isLikelyClientRendered } from "../src/extensions/web-search/web-search";
 
 // ── Replicate pure helper functions from web-search.ts for testing ─────
 
@@ -53,13 +53,10 @@ function isBlockedOrChallenge(text: string): boolean {
   );
 }
 
-function normalizeUrl(rawUrl: string): string {
-  const parsed = new URL(rawUrl.trim());
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Only http and https URLs are supported.");
-  }
-  return parsed.toString();
-}
+// normalizeUrl is imported from the source above. It used to be replicated
+// here (a verbatim copy of the production function), which meant the whole
+// `describe("normalizeUrl")` block tested the copy and could never catch a
+// change to the real one — exactly the drift this import removes.
 
 function htmlToMarkdown(html: string): string {
   const clean = html
@@ -259,6 +256,59 @@ describe("normalizeUrl", () => {
 
   it("rejects empty string", () => {
     expect(() => normalizeUrl("")).toThrow();
+  });
+
+  // Regression: bare hosts used to throw `Invalid URL` because `new URL()`
+  // needs a scheme — reported as "open_url not working" (2026-11-28).
+  it("accepts a bare domain", () => {
+    expect(normalizeUrl("example.com")).toBe("https://example.com/");
+  });
+
+  it("accepts a protocol-relative URL", () => {
+    expect(normalizeUrl("//example.com")).toBe("https://example.com/");
+  });
+
+  it("accepts a bare host with a path", () => {
+    expect(normalizeUrl("www.example.com/path")).toBe("https://www.example.com/path");
+  });
+
+  it("accepts localhost with a port", () => {
+    expect(normalizeUrl("localhost:8777")).toBe("https://localhost:8777/");
+  });
+
+  it("accepts host:port with a path (colon is not a scheme)", () => {
+    expect(normalizeUrl("example.com:8080/x")).toBe("https://example.com:8080/x");
+  });
+
+  it("accepts an IP with a port", () => {
+    expect(normalizeUrl("192.168.1.1:8080")).toBe("https://192.168.1.1:8080/");
+  });
+
+  it("still rejects non-http schemes", () => {
+    expect(() => normalizeUrl("mailto:foo@bar.com")).toThrow("Only http and https URLs");
+  });
+});
+
+describe("isLikelyClientRendered", () => {
+  // Regression: static-fetch returned a bare <title> for JS-rendered SPAs
+  // because it had no minimum-content guard (2026-11-28).
+  const shell = '<html><head><title>SPA test</title></head><body><div id="root"></div>' +
+    "<script>document.getElementById('root').innerHTML = '<h1>MARKER</h1>'</script></body></html>";
+
+  it("flags a script-heavy shell with almost no text", () => {
+    expect(isLikelyClientRendered(shell, "SPA test")).toBe(true);
+  });
+
+  it("does not flag a page with substantial static text", () => {
+    expect(isLikelyClientRendered(shell, "word ".repeat(200))).toBe(false);
+  });
+
+  it("does not flag a short page with no scripts", () => {
+    expect(isLikelyClientRendered("<html><body>hi</body></html>", "hi")).toBe(false);
+  });
+
+  it("does not flag an empty body with no scripts", () => {
+    expect(isLikelyClientRendered("<html></html>", "")).toBe(false);
   });
 });
 
