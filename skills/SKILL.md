@@ -37,6 +37,26 @@ open-url --url "https://en.wikipedia.org/wiki/Touhou_Project"
 # → Static fetch → Lightpanda → Playwright if needed
 ```
 
+### Reading the Output
+
+```markdown
+# Search results
+
+Source: searxng (100.82.188.78:9999) — query "tailwind css v4"
+
+- [Tailwind CSS v4.0](https://tailwindcss.com/blog/tailwindcss-v4) — … *(via google cse)*
+- **Some result** — … *(via brave; link unavailable)*
+```
+
+- **`Source:`** names the backend that actually answered — SearXNG host plus query,
+  an API name (`exa (search API)`), or the fetched URL for `open-url`. It is *not*
+  the outbound search template URL.
+- **Links are usable or explicitly flagged.** Duplicate destinations (same page
+  reported by two engines) are collapsed. An entry marked `link unavailable` is
+  still worth reading for its snippet, but do not treat it as a citation — search
+  the title instead.
+- `_N result(s) had no resolvable link._` at the bottom counts flagged entries.
+
 ### Fallback Chain
 Tools automatically try: **Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → static-fetch → Lightpanda → Playwright**
 

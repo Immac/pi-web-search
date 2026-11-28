@@ -279,6 +279,86 @@ function safeStrArray(arr: unknown): string[] {
   return arr.filter((x): x is string => typeof x === "string");
 }
 
+// ── Result URL hygiene ────────────────────────────────────────────────
+// Upstream engines sometimes hand SearXNG links that are not usable as-is.
+// Brave (since its 2026 SERP change) returns click-tracking paths like
+// `/go/v1/<token>`, which SearXNG forwards verbatim → the client would emit
+// dead `http:///go/v1/…` links (empty host). Repair what we can, refuse the
+// rest — a result without a resolvable link is still worth its snippet, but
+// it must never be rendered as a broken markdown link.
+const BRAVE_TOKEN_PATH_RE = /(?:^|\/)go\/v1\/([A-Za-z0-9_-]+)\/?$/;
+const BRAVE_TOKEN_BASE = "https://search.brave.com/go/v1/";
+const BRAVE_RESOLVE_CACHE_TTL_MS = 60 * 60 * 1000;
+
+// Resolved brave token → target URL (best effort, per-process only).
+const BRAVE_TOKEN_CACHE = new Map<string, { url: string; at: number }>();
+
+/** Extract the click-tracking token from a brave `/go/v1/<token>` path, if present. */
+export function braveTokenFromUrl(rawUrl: string): string | undefined {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  // Tolerate the mangled `http:///go/v1/…` form SearXNG emits for relative hrefs.
+  const withoutScheme = trimmed.replace(/^https?:\/\/*/i, "");
+  const path = withoutScheme.startsWith("search.brave.com/")
+    ? withoutScheme.slice("search.brave.com/".length)
+    : withoutScheme;
+  const match = BRAVE_TOKEN_PATH_RE.exec(path) ?? BRAVE_TOKEN_PATH_RE.exec(`/${path}`);
+  return match?.[1];
+}
+
+/** True when a URL is a real absolute http(s) URL with a host. */
+export function isUsableResultUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (!parsed.hostname) return false;
+    return parsed.hostname.includes(".") || parsed.hostname === "localhost" || /^\d{1,3}(\.\d{1,3}){3}$/.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pull the destination URL out of a `search.brave.com/go/v1/<token>` page.
+ * Brave serves the target inside the wrapper HTML (no redirect header), so we
+ * scan for candidate absolute URLs and keep the first non-brave, non-asset one.
+ */
+export function extractTargetFromBraveWrapper(html: string): string | undefined {
+  const matches = html.match(/https?:\/\/[^\s"'<>\\]+/g) ?? [];
+  for (const candidate of matches) {
+    const cleaned = candidate.replace(/[,.;]+$/, "");
+    if (!isUsableResultUrl(cleaned)) continue;
+    const host = new URL(cleaned).hostname;
+    if (host.endsWith("search.brave.com") || host.endsWith("brave.com")) continue;
+    if (host === "www.w3.org") continue;
+    return cleaned;
+  }
+  return undefined;
+}
+
+/** Best-effort resolution of brave click-tracking tokens into real URLs. */
+async function resolveBraveToken(token: string, signal?: AbortSignal): Promise<string | undefined> {
+  const cached = BRAVE_TOKEN_CACHE.get(token);
+  if (cached && Date.now() - cached.at < BRAVE_RESOLVE_CACHE_TTL_MS) return cached.url;
+  try {
+    const res = await fetchWithTimeout(`${BRAVE_TOKEN_BASE}${token}`, 5_000, { signal });
+    if (!res.ok) return undefined;
+    const target = extractTargetFromBraveWrapper(await res.text());
+    if (target) BRAVE_TOKEN_CACHE.set(token, { url: target, at: Date.now() });
+    return target;
+  } catch {
+    return undefined;
+  }
+}
+
+function getBraveResolveMax(): number {
+  const raw = parseInt(process.env.WEBSEARCH_BRAVE_RESOLVE_MAX || "", 10);
+  if (Number.isFinite(raw)) return Math.max(0, Math.min(20, raw));
+  return 8;
+}
+
 async function searchSearxng(
   query: string,
   searxngUrl: string,
@@ -306,6 +386,9 @@ async function searchSearxng(
         };
       }).slice(0, maxResults)
     : [];
+
+  // Repair / drop unusable result URLs before rendering (see hygiene block).
+  const { urls, unresolved } = await sanitizeResultUrls(results.map((r) => r.url), signal);
   const answers = safeStrArray(data.answers);
   const suggestions = safeStrArray(data.suggestions);
   const unresponsive = safeStrArray(data.unresponsive_engines);
@@ -329,11 +412,19 @@ async function searchSearxng(
   if (answers.length) { for (const a of answers) { lines.push(`> ${truncateSnippet(a)}`); } lines.push(""); }
   if (suggestions.length) { lines.push(`**Suggestions:** ${suggestions.join(", ")}`); lines.push(""); }
 
-  for (const r of results) {
+  const seenHrefs = new Set<string>();
+  for (let i = 0; i < results.length; i += 1) {
+    const r = results[i]!;
     const title = r.title || "Untitled";
-    const href = r.url || "";
     const snippet = truncateSnippet(r.content || "");
     const engine = r.engine || "?";
+    const href = urls[i];
+    if (!href) {
+      lines.push(`- **${title}** — ${snippet} *(via ${engine}; link unavailable)*`);
+      continue;
+    }
+    if (seenHrefs.has(href)) continue; // same page from two engines
+    seenHrefs.add(href);
     lines.push(`- [${title}](${href}) — ${snippet} *(via ${engine})*`);
   }
 
@@ -341,8 +432,59 @@ async function searchSearxng(
     lines.push("");
     lines.push(`_Unresponsive engines: ${unresponsive.join(", ")}_`);
   }
+  if (unresolved > 0) {
+    lines.push(`_${String(unresolved)} result(s) had no resolvable link._`);
+  }
 
   return lines.join("\n") || "No results found.";
+}
+
+/**
+ * Sanitize a batch of result URLs: repair brave click-tracking tokens (bounded
+ * concurrency, cached), absolutize protocol-relative URLs, and drop anything
+ * that is still not a usable absolute http(s) URL.
+ * Returns one entry per input URL (undefined = unusable).
+ */
+async function sanitizeResultUrls(
+  rawUrls: string[],
+  signal?: AbortSignal,
+): Promise<{ urls: Array<string | undefined>; unresolved: number }> {
+  const urls: Array<string | undefined> = new Array<string | undefined>(rawUrls.length);
+  const tokens = new Map<string, number[]>();
+  const resolveBudget = getBraveResolveMax();
+  let unresolved = 0;
+
+  rawUrls.forEach((raw, index) => {
+    const trimmed = raw.trim();
+    if (isUsableResultUrl(trimmed)) { urls[index] = trimmed; return; }
+    if (trimmed.startsWith("//") && isUsableResultUrl(`https:${trimmed}`)) {
+      urls[index] = `https:${trimmed}`;
+      return;
+    }
+    const token = braveTokenFromUrl(trimmed);
+    if (token) {
+      const slots = tokens.get(token);
+      if (slots) { slots.push(index); return; }
+      tokens.set(token, [index]);
+      return;
+    }
+    unresolved += 1;
+  });
+
+  const pending = [...tokens.entries()].slice(0, resolveBudget);
+  await Promise.all(pending.map(async ([token, indexes]) => {
+    const target = await resolveBraveToken(token, signal);
+    if (target) {
+      for (const index of indexes) urls[index] = target;
+    } else {
+      unresolved += indexes.length;
+    }
+  }));
+
+  // Tokens beyond the resolve budget stay unusable.
+  for (const [, indexes] of [...tokens.entries()].slice(resolveBudget)) unresolved += indexes.length;
+
+  return { urls, unresolved };
 }
 
 /** True when a backend returned actual results (not the empty sentinel). */
@@ -794,8 +936,19 @@ async function runPlaywrightFallback(
 }
 
 // ── Orchestrator ───────────────────────────────────────────────────────
-function makeResultText(toolName: string, url: string, body: string): string {
-  return [`# ${toolName === "web-search" ? "Search results" : "Page content"}`, "", `Source: ${url}`, "", body].join("\n");
+// `source` names the backend that actually produced the body; without it the
+// header would echo the outbound template URL (e.g. bing.com) even when the
+// results came from SearXNG or an API backend — misleading, and it looks like
+// a broken search when the reader clicks that URL.
+function makeResultText(toolName: string, url: string, body: string, source?: string): string {
+  return [`# ${toolName === "web-search" ? "Search results" : "Page content"}`, "", `Source: ${source ?? url}`, "", body].join("\n");
+}
+
+/** Honest source label for a SearXNG-backed search. */
+function searxngSource(query: string): string {
+  let host = SEARXNG_URL;
+  try { host = new URL(SEARXNG_URL).host; } catch { /* keep the raw value */ }
+  return `searxng (${host}) — query "${query}"`;
 }
 
 function extractQueryFromUrl(searchUrl: string): string {
@@ -844,7 +997,7 @@ async function fetchWithFallback(
           if (hasSearchResults(text)) {
             searxngSucceeded = true;
             const result: ToolOutput = {
-              content: [{ type: "text", text: makeResultText(toolName, url, text) }],
+              content: [{ type: "text", text: makeResultText(toolName, url, text, searxngSource(query)) }],
               details: { url, rendered: true, backend: "searxng" },
             };
             cacheWrite(url, result);
@@ -862,7 +1015,7 @@ async function fetchWithFallback(
       const apiResult = await searchWithApiBackend(query, signal);
       if (apiResult) {
         const result: ToolOutput = {
-          content: [{ type: "text", text: makeResultText(toolName, url, apiResult.text) }],
+          content: [{ type: "text", text: makeResultText(toolName, url, apiResult.text, `${apiResult.backend} (search API)`) }],
           details: { url, rendered: true, backend: apiResult.backend },
         };
         cacheWrite(url, result);
@@ -880,7 +1033,7 @@ async function fetchWithFallback(
             if (hasSearchResults(text)) {
               searxngSucceeded = true;
               const result: ToolOutput = {
-                content: [{ type: "text", text: makeResultText(toolName, url, text) }],
+                content: [{ type: "text", text: makeResultText(toolName, url, text, searxngSource(query)) }],
                 details: { url, rendered: true, backend: "searxng" },
               };
               cacheWrite(url, result);
@@ -964,8 +1117,18 @@ async function fetchWithFallback(
 }
 
 // ── Static HTTP fast path ──────────────────────────────────────────────
-// Attempt a plain native fetch before reaching for heavy renderers.
-async function tryStaticFetch(url: string, toolName: string): Promise<ToolOutput | undefined> {
+// Follow one hop of an HTML redirect stub (meta-refresh or a bare
+// "Redirecting to <url>" title). Renderers would have run the JS/meta hop;
+// the static path sees the stub page and otherwise stops there.
+export function extractRedirectTarget(html: string): string | undefined {
+  const meta = /<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*?url=([^"';<>\s]+)/i.exec(html);
+  if (meta?.[1] && isUsableResultUrl(meta[1])) return meta[1];
+  const body = /redirecting to\s+(https?:\/\/[^\s<"')\]]+)/i.exec(html);
+  if (body?.[1] && isUsableResultUrl(body[1])) return body[1];
+  return undefined;
+}
+
+async function tryStaticFetch(url: string, toolName: string, hop = 0): Promise<ToolOutput | undefined> {
   try {
     const res = await fetchWithTimeout(url, 15_000, {
       headers: {
@@ -977,6 +1140,13 @@ async function tryStaticFetch(url: string, toolName: string): Promise<ToolOutput
     if (!ct.includes("text/html") && !ct.includes("text/plain")) return undefined;
     const html = await res.text();
     if (isBlockedOrChallenge(html)) return undefined;
+    if (hop === 0) {
+      const target = extractRedirectTarget(html);
+      if (target && target !== url) {
+        const followed = await tryStaticFetch(target, toolName, 1);
+        if (followed) return followed;
+      }
+    }
     return {
       content: [{ type: "text", text: makeResultText(toolName, url, truncatePageDump(htmlToMarkdown(html))) }],
       details: { url, rendered: true, backend: "static-fetch" },

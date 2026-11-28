@@ -57,6 +57,10 @@ declare const process: {
 declare const URL: {
   new (url: string, base?: string): {
     protocol: string;
+    hostname: string;
+    host: string;
+    pathname: string;
+    search: string;
     toString(): string;
   };
 };

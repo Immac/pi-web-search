@@ -418,3 +418,65 @@ describe("rate-limit cooldown", () => {
     expect(isCoolingDown("t-cooldown-cap")).toBe(false);
   });
 });
+
+// ── Result URL hygiene (brave click-tracking repair) ──────────────────
+import {
+  braveTokenFromUrl,
+  isUsableResultUrl,
+  extractTargetFromBraveWrapper,
+  extractRedirectTarget,
+} from "../src/extensions/web-search/web-search";
+
+describe("isUsableResultUrl", () => {
+  it("accepts absolute http(s) URLs with a host", () => {
+    expect(isUsableResultUrl("https://tailwindcss.com/blog/tailwindcss-v4")).toBe(true);
+    expect(isUsableResultUrl("http://localhost:9999/search?q=x")).toBe(true);
+    expect(isUsableResultUrl("http://100.82.188.78:9999/")).toBe(true);
+  });
+
+  it("rejects the mangled form SearXNG emits for relative hrefs", () => {
+    expect(isUsableResultUrl("http:///go/v1/AbCdEf")).toBe(false);
+    expect(isUsableResultUrl("/go/v1/AbCdEf")).toBe(false);
+    expect(isUsableResultUrl("")).toBe(false);
+    expect(isUsableResultUrl("javascript:alert(1)")).toBe(false);
+  });
+});
+
+describe("braveTokenFromUrl", () => {
+  it("extracts the token from both broken and absolute brave forms", () => {
+    expect(braveTokenFromUrl("http:///go/v1/AY1jdtgJbKXoawpXJAHz")).toBe("AY1jdtgJbKXoawpXJAHz");
+    expect(braveTokenFromUrl("https://search.brave.com/go/v1/AY1jdtgJbKXoawpXJAHz")).toBe("AY1jdtgJbKXoawpXJAHz");
+    expect(braveTokenFromUrl("/go/v1/Ab-Cd_9")).toBe("Ab-Cd_9");
+  });
+
+  it("returns undefined for ordinary URLs", () => {
+    expect(braveTokenFromUrl("https://tailwindcss.com/blog")).toBeUndefined();
+    expect(braveTokenFromUrl("")).toBeUndefined();
+  });
+});
+
+describe("extractTargetFromBraveWrapper", () => {
+  const wrapper = `<html><head><link rel="preload" href="https://cdn.search.brave.com/app.css"></head>
+<body><a href="https://tailwindcss.com/blog/tailwindcss-v4">go</a>
+<img src="http://www.w3.org/2000/svg"></body></html>`;
+
+  it("returns the first non-brave destination URL", () => {
+    expect(extractTargetFromBraveWrapper(wrapper)).toBe("https://tailwindcss.com/blog/tailwindcss-v4");
+  });
+
+  it("returns undefined when only brave/asset URLs are present", () => {
+    expect(extractTargetFromBraveWrapper('<img src="https://cdn.search.brave.com/x.png">')).toBeUndefined();
+  });
+});
+
+describe("extractRedirectTarget", () => {
+  it("reads a meta-refresh redirect stub", () => {
+    const html = `<html><head><title>Redirecting to https://docs.searxng.org/</title>
+<meta http-equiv="refresh" content="0; URL=https://docs.searxng.org/"></head><body></body></html>`;
+    expect(extractRedirectTarget(html)).toBe("https://docs.searxng.org/");
+  });
+
+  it("ignores pages that merely mention a URL", () => {
+    expect(extractRedirectTarget("<p>Read the docs at https://docs.searxng.org/</p>")).toBeUndefined();
+  });
+});

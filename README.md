@@ -12,6 +12,8 @@ A lightweight pi extension that provides browser-backed web search and page brow
 - 🌐 **Open URL** — Directly open and render specific web pages via Lightpanda → Playwright
 - 🔄 **Automatic Fallbacks** — SearXNG → Lightpanda → Playwright/Chromium
 - 📄 **Markdown Output** — Clean markdown from rendered pages (SearXNG returns structured results)
+- 🔗 **Link Hygiene** — Results are de-duplicated and never rendered as dead links: SearXNG entries whose URLs are unusable (e.g. Brave's `/go/v1/<token>` click-tracking paths) are resolved to their real destination, or shown with a `link unavailable` note
+- 🧭 **Honest Provenance** — the `Source:` header names the backend that actually answered (SearXNG host + query, API name, or the fetched URL), not the outbound search template URL
 - ⚡ **Result Caching** — 5 min TTL for search, 1 hour for pages; repeated queries are instant
 - 🚫 **Negative Caching** — URLs that just failed all backends won't retry for 60 seconds
 - 🔌 **Native Fetch** — All HTTP via native `fetch` (Node 18+), no curl subprocesses
@@ -117,6 +119,7 @@ Some sites (like Cloudflare-protected wikis) may block automated access:
 | `WEBSEARCH_BACKEND` | Search backend: `auto`, `searxng`, or `bing` | `auto` |
 | `WEBSEARCH_SEARXNG_URL` | SearXNG instance URL | `http://localhost:8888` |
 | `WEBSEARCH_MAX_RESULTS` | Max results per search backend (1–50) | `15` |
+| `WEBSEARCH_BRAVE_RESOLVE_MAX` | How many Brave click-tracking tokens to resolve per search (0 disables) | `8` |
 | `BROWSER_FALLBACK_BIN` | Browser path for Playwright fallback | Auto-detected |
 
 ### Configure Browser Fallback
@@ -137,7 +140,7 @@ open-url:     static-fetch → Lightpanda → Playwright → Error
 1. **Exa / Parallel** (search only, **no key needed**) — hosted MCP search endpoints (opencode-style); HTTP 429 cools a backend down per `Retry-After` and the chain moves on
 2. **Brave / Google CSE / Tavily** — official APIs, tried when configured
 3. **SearXNG** (search only) — Aggregates 70+ engines, parses structured results
-4. **Static fetch** — Plain native HTTP GET with browser-like User-Agent
+4. **Static fetch** — Plain native HTTP GET with browser-like User-Agent (follows one HTML redirect stub: `<meta http-equiv="refresh">` / "Redirecting to …")
 5. **Lightpanda** — Fast, lightweight, no-JS renderer
 6. **Playwright/Chromium** — Full browser automation for JS-heavy and protected sites
 
