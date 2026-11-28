@@ -39,27 +39,27 @@ The `BRAVE_BIN`, `BRAVE_BROWSER_BIN`, `CHROME_BIN`, `GOOGLE_CHROME_BIN`, and `WE
 - **Extension entrypoint:** `src/extensions/web-search/index.ts`
 - **Implementation:** `src/extensions/web-search/web-search.ts`
 - **Matching skill:** `skills/SKILL.md`
-- **Supporting tool:** `install-lightpanda`
-- **Supporting tool:** `install-playwright`
-- **Configuration tool:** `set-browser-fallback`
-- **Tools:** `web-search`, `open-url`
+- **Supporting tool:** `install_lightpanda`
+- **Supporting tool:** `install_playwright`
+- **Configuration tool:** `set_browser_fallback`
+- **Tools:** `web_search`, `open_url`
 - **Final browser fallback:** Playwright (with Chromium or configured browser)
 
 ## Core Behavior
 
 The extension registers **five** custom tools:
 
-- `web-search` — Search the web: tries Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → Lightpanda → Playwright
-- `open-url` — Open a specific URL: tries Lightpanda, then Playwright
-- `install-lightpanda` — Download and install Lightpanda binary
-- `install-playwright` — Install Playwright in the extension runtime
-- `set-browser-fallback` — Configure path to Chromium-based browser for Playwright
+- `web_search` — Search the web: tries Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → Lightpanda → Playwright
+- `open_url` — Open a specific URL: tries Lightpanda, then Playwright
+- `install_lightpanda` — Download and install Lightpanda binary
+- `install_playwright` — Install Playwright in the extension runtime
+- `set_browser_fallback` — Configure path to Chromium-based browser for Playwright
 
 ### Fallback Chain
 
 ```
-web-search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → Lightpanda → Playwright → Error
-open-url:     Lightpanda → Playwright → Error
+web_search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → Lightpanda → Playwright → Error
+open_url:     Lightpanda → Playwright → Error
 ```
 
 **Exa** and **Parallel** are hosted MCP JSON-RPC endpoints (the same ones opencode's `websearch` tool uses) and are tried first **without requiring an API key** — optional keys (`WEBSEARCH_EXA_KEY`, `WEBSEARCH_PARALLEL_KEY`) enable dedicated quota. **Brave Search API** (2,000 free queries/month), **Google CSE** (100 free queries/day), and **Tavily** (1,000 free queries/month) follow and are skipped if their env vars are unset. Any backend returning HTTP 429 is cooled down per `Retry-After` (default 60s, capped at 10 min) while the chain continues.
@@ -74,13 +74,13 @@ open-url:     Lightpanda → Playwright → Error
 
 - If all API backends are unconfigured, silently fall through to SearXNG
 - If SearXNG is unreachable, silently fall through to Lightpanda
-- If Lightpanda is unavailable, return guidance to call `install-lightpanda`
-- If Playwright is missing, return guidance to call `install-playwright`
+- If Lightpanda is unavailable, return guidance to call `install_lightpanda`
+- If Playwright is missing, return guidance to call `install_playwright`
 - If all fallbacks fail, return a terminal error
 
 ## Backend Strategy
 
-### Search resolution (`web-search`)
+### Search resolution (`web_search`)
 
 1. If `WEBSEARCH_BACKEND=searxng`, try SearXNG first (skips the probe); an empty or failed answer falls through instead of short-circuiting
 2. Try search APIs in order (Exa → Parallel keyless, then Brave → Google CSE → Tavily if configured); honor 429 cooldowns
@@ -88,7 +88,7 @@ open-url:     Lightpanda → Playwright → Error
 4. If available, send query via SearXNG JSON API → parse structured results
 5. On failure, fall through to Lightpanda → Playwright
 
-### Page resolution (`open-url`)
+### Page resolution (`open_url`)
 
 1. Lightpanda binary (set `LIGHTPANDA_BIN` or default path)
 2. Playwright with system browser or Chromium

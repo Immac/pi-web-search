@@ -1,6 +1,6 @@
 ---
 name: web-search
-description: Browser-backed web search using the web-search tool and Lightpanda. Use when you need current facts, source-backed results, or a quick search/refinement loop.
+description: Browser-backed web search using the web_search tool and Lightpanda. Use when you need current facts, source-backed results, or a quick search/refinement loop.
 ---
 
 # Web Search Extension Skill
@@ -10,8 +10,8 @@ description: Browser-backed web search using the web-search tool and Lightpanda.
 This extension provides 5 tools for web research, with a priority chain:
 
 ```
-web-search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → static-fetch → Lightpanda → Playwright
-open-url:     static-fetch → Lightpanda → Playwright
+web_search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → static-fetch → Lightpanda → Playwright
+open_url:     static-fetch → Lightpanda → Playwright
 ```
 
 - **Search APIs** (Exa, Parallel, Brave, Google CSE, Tavily) are tried first — purpose-built for LLM/programmatic access. **Exa and Parallel need no API key** (anonymous MCP endpoints — the same ones opencode's `websearch` tool uses); Brave/Google CSE/Tavily are skipped unless configured via env vars. A backend that returns HTTP 429 cools down per `Retry-After` (default 60s, cap 10 min) and the chain moves on to the next.
@@ -26,14 +26,14 @@ open-url:     static-fetch → Lightpanda → Playwright
 
 ### Basic Search
 ```bash
-web-search --query "Yasaka Kanako"
+web_search --query "Yasaka Kanako"
 # → Tries Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → Lightpanda → Playwright
 # If any API key is configured, that backend is tried first and falls through if it fails.
 ```
 
 ### Direct URL Access
 ```bash
-open-url --url "https://en.wikipedia.org/wiki/Touhou_Project"
+open_url --url "https://en.wikipedia.org/wiki/Touhou_Project"
 # → Static fetch → Lightpanda → Playwright if needed
 ```
 
@@ -49,7 +49,7 @@ Source: searxng (100.82.188.78:9999) — query "tailwind css v4"
 ```
 
 - **`Source:`** names the backend that actually answered — SearXNG host plus query,
-  an API name (`exa (search API)`), or the fetched URL for `open-url`. It is *not*
+  an API name (`exa (search API)`), or the fetched URL for `open_url`. It is *not*
   the outbound search template URL.
 - **Links are usable or explicitly flagged.** Duplicate destinations (same page
   reported by two engines) are collapsed. An entry marked `link unavailable` is
@@ -64,7 +64,7 @@ API backends are tried in priority order. Each is skipped if its env var is unse
 
 ## Detailed Tool Usage
 
-### 1. web-search
+### 1. web_search
 **When to use:**
 - Current or rapidly changing facts
 - Documentation lookup
@@ -84,12 +84,12 @@ API backends are tried in priority order. Each is skipped if its env var is unse
 
 **Workflow:**
 1. Start with a precise query
-2. Call `web-search` with the query
+2. Call `web_search` with the query
 3. Read the returned results
 4. If noisy, narrow with quoted phrases or `site:` filters
 5. Prefer checking linked sources before answering with high confidence
 
-### 2. open-url
+### 2. open_url
 **When to use:**
 - You already know the page URL
 - Search results point to a specific page
@@ -100,9 +100,9 @@ API backends are tried in priority order. Each is skipped if its env var is unse
 2. **Lightpanda** — Fast rendering
 3. **Playwright** — If Lightpanda is blocked or can't handle JS
 
-### 3. install-lightpanda
+### 3. install_lightpanda
 **When to use:**
-- `web-search` or `open-url` reports Lightpanda is missing
+- `web_search` or `open_url` reports Lightpanda is missing
 - Setting up the extension for the first time
 
 **What it does:**
@@ -110,7 +110,7 @@ API backends are tried in priority order. Each is skipped if its env var is unse
 - Installs to `~/.pi/agent/bin/lightpanda`
 - Auto-detects platform (Linux x64/arm64, macOS)
 
-### 4. install-playwright
+### 4. install_playwright
 **When to use:**
 - Playwright fallback reports Playwright is missing
 - Need Chromium browser for difficult pages
@@ -119,14 +119,14 @@ API backends are tried in priority order. Each is skipped if its env var is unse
 - Installs Playwright in the extension's package runtime
 - Used as the final fallback when Lightpanda fails
 
-### 5. set-browser-fallback
+### 5. set_browser_fallback
 **When to use:**
 - Automatic browser detection for Playwright fails
 - You want to use a specific Chromium-based browser (Brave, Chrome, etc.)
 
 **Example:**
 ```bash
-set-browser-fallback --browserPath /usr/bin/brave-browser-stable
+set_browser_fallback --browserPath /usr/bin/brave-browser-stable
 ```
 
 ## Configuration
@@ -195,11 +195,11 @@ Each snippet/content field is capped at **300 characters**. Page-dump text (from
 The fundamental research loop: search → inspect → refine → verify.
 
 ```
-1. web-search "Touhou Project"
+1. web_search "Touhou Project"
    → Broad results. Identifies topics like "Mountain of Faith", "Yasaka Kanako"
-2. web-search "Yasaka Kanako site:en.wikipedia.org"
+2. web_search "Yasaka Kanako site:en.wikipedia.org"
    → Narrowed to Wikipedia. Finds exact article.
-3. open-url "https://en.wikipedia.org/wiki/Mountain_of_Faith"
+3. open_url "https://en.wikipedia.org/wiki/Mountain_of_Faith"
    → Full page content. Read for details.
 ```
 
@@ -259,12 +259,12 @@ The extension caches the result of browser detection for Playwright fallback. If
 ## Troubleshooting
 
 ### "Lightpanda is not available"
-1. Run `install-lightpanda`
+1. Run `install_lightpanda`
 2. Or set `LIGHTPANDA_BIN` manually
 3. Verify: `/path/to/lightpanda version`
 
 ### "Playwright is not available"
-1. Run `install-playwright`
+1. Run `install_playwright`
 2. Check: `cd ~/.pi-extensions/web-search && npm list playwright`
 3. Ensure browser binaries are installed: `npx playwright install chromium`
 

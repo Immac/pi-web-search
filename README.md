@@ -24,11 +24,11 @@ A lightweight pi extension that provides browser-backed web search and page brow
 
 | Tool | Description |
 |---|---|
-| `web-search` | Search the web — Exa → Parallel → keyed APIs → SearXNG → renderers |
-| `open-url` | Open a specific URL — Lightpanda, then Playwright |
-| `install-lightpanda` | Download and install the Lightpanda browser binary |
-| `install-playwright` | Install Playwright in the extension runtime |
-| `set-browser-fallback` | Configure a Chromium-based browser path for Playwright fallback |
+| `web_search` | Search the web — Exa → Parallel → keyed APIs → SearXNG → renderers |
+| `open_url` | Open a specific URL — Lightpanda, then Playwright |
+| `install_lightpanda` | Download and install the Lightpanda browser binary |
+| `install_playwright` | Install Playwright in the extension runtime |
+| `set_browser_fallback` | Configure a Chromium-based browser path for Playwright fallback |
 
 ## 🚀 Quick Start
 
@@ -80,14 +80,14 @@ Each snippet/content field is capped at **300 characters**. Page-dump text (from
 ### Basic Web Search
 
 ```bash
-web-search --query "Yasaka Kanako Touhou"
+web_search --query "Yasaka Kanako Touhou"
 # → Results via SearXNG (parsed {title, snippet, url}) or Lightpanda/Bing
 ```
 
 ### Open Specific URL
 
 ```bash
-open-url --url "https://en.wikipedia.org/wiki/Touhou_Project"
+open_url --url "https://en.wikipedia.org/wiki/Touhou_Project"
 # → Lightpanda → Playwright if needed
 ```
 
@@ -127,14 +127,14 @@ Some sites (like Cloudflare-protected wikis) may block automated access:
 If automatic detection fails, manually configure a Chromium-based browser:
 
 ```bash
-set-browser-fallback --browserPath /usr/bin/brave-browser-stable
+set_browser_fallback --browserPath /usr/bin/brave-browser-stable
 ```
 
 ## 🔧 Fallback Chain
 
 ```
-web-search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → static-fetch → Lightpanda → Playwright → Error
-open-url:     static-fetch → Lightpanda → Playwright → Error
+web_search:   Exa → Parallel → Brave API → Google CSE → Tavily → SearXNG → static-fetch → Lightpanda → Playwright → Error
+open_url:     static-fetch → Lightpanda → Playwright → Error
 ```
 
 1. **Exa / Parallel** (search only, **no key needed**) — hosted MCP search endpoints (opencode-style); HTTP 429 cools a backend down per `Retry-After` and the chain moves on
@@ -191,8 +191,8 @@ npx tsc --noEmit
 
 ```bash
 pi install .
-web-search --query "test query"
-open-url --url "https://example.com"
+web_search --query "test query"
+open_url --url "https://example.com"
 ```
 
 ## 📄 License

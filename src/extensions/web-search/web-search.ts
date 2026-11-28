@@ -116,7 +116,7 @@ function cacheRead(url: string): ToolOutput | undefined {
       // generic "all backends failed" result so the caller sees it immediately.
       if (data.failure) {
         return {
-          content: [{ type: "text", text: `# web-search failed\n\nURL: ${url}\n\nAll backends failed. Retry in 60 seconds.` }],
+          content: [{ type: "text", text: `# web_search failed\n\nURL: ${url}\n\nAll backends failed. Retry in 60 seconds.` }],
           details: { url, rendered: false, backend: "negative-cache" },
         };
       }
@@ -918,7 +918,7 @@ async function runPlaywrightFallback(
     await context.close().catch(() => undefined);
     return {
       content: [{ type: "text", text: [
-        `# ${toolName === "web-search" ? "Search results" : "Page content"}`,
+        `# ${toolName === "web_search" ? "Search results" : "Page content"}`,
         "",
         `URL: ${url}`,
         `Browser: ${browserBinary || "playwright-chromium"}`,
@@ -941,7 +941,7 @@ async function runPlaywrightFallback(
 // results came from SearXNG or an API backend — misleading, and it looks like
 // a broken search when the reader clicks that URL.
 function makeResultText(toolName: string, url: string, body: string, source?: string): string {
-  return [`# ${toolName === "web-search" ? "Search results" : "Page content"}`, "", `Source: ${source ?? url}`, "", body].join("\n");
+  return [`# ${toolName === "web_search" ? "Search results" : "Page content"}`, "", `Source: ${source ?? url}`, "", body].join("\n");
 }
 
 /** Honest source label for a SearXNG-backed search. */
@@ -975,8 +975,8 @@ async function fetchWithFallback(
   const cached = cacheRead(url);
   if (cached) return cached;
 
-  // ── For web-search, try search backends → static fetch → renderers ──
-  if (toolName === "web-search") {
+  // ── For web_search, try search backends → static fetch → renderers ──
+  if (toolName === "web_search") {
     const query = extractQueryFromUrl(url);
     if (query) {
       // Determine backend ordering based on WEBSEARCH_BACKEND:
@@ -1057,7 +1057,7 @@ async function fetchWithFallback(
         }
       }
     } else {
-      // open-url or search URL without a parseable query: try static fetch first
+      // open_url or search URL without a parseable query: try static fetch first
       const staticResult = await tryStaticFetch(url, toolName);
       if (staticResult) {
         cacheWrite(url, staticResult);
@@ -1065,7 +1065,7 @@ async function fetchWithFallback(
       }
     }
   } else {
-    // open-url: try static fetch before heavy renderers
+    // open_url: try static fetch before heavy renderers
     const staticResult = await tryStaticFetch(url, toolName);
     if (staticResult) {
       cacheWrite(url, staticResult);
@@ -1105,8 +1105,8 @@ async function fetchWithFallback(
 
   if (!lpAvailable) {
     return {
-      content: [{ type: "text", text: `# ${toolName} unavailable\n\nLightpanda is required. Use: install-lightpanda` }],
-      details: { available: false, suggestedTool: "install-lightpanda" },
+      content: [{ type: "text", text: `# ${toolName} unavailable\n\nLightpanda is required. Use: install_lightpanda` }],
+      details: { available: false, suggestedTool: "install_lightpanda" },
     };
   }
 
@@ -1230,15 +1230,15 @@ async function setBrowserFallbackPath(ctx: ExtensionContext, params: ConfigureBr
 export default function registerWebSearchTool(pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     if (!await isLightpandaAvailable(getLightpandaBinary()) && ctx.hasUI) {
-      ctx.ui.notify("Lightpanda is missing. Run install-lightpanda.", "warning");
+      ctx.ui.notify("Lightpanda is missing. Run install_lightpanda.", "warning");
     }
   });
 
   pi.registerTool({
-    name: "install-lightpanda",
+    name: "install_lightpanda",
     label: "Install Lightpanda",
     description: "Download and install the Lightpanda browser binary for the current platform.",
-    promptSnippet: "Use install-lightpanda when web-search cannot run because Lightpanda is missing.",
+    promptSnippet: "Use install_lightpanda when web_search cannot run because Lightpanda is missing.",
     promptGuidelines: [
       "Call this tool when the backend is missing or not on PATH.",
       "If installation is not supported on the current platform, explain the manual setup path instead.",
@@ -1251,10 +1251,10 @@ export default function registerWebSearchTool(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: "install-playwright",
+    name: "install_playwright",
     label: "Install Playwright",
     description: "Install Playwright in the web-search package runtime for the browser fallback.",
-    promptSnippet: "Use install-playwright when the fallback fails and Playwright is missing.",
+    promptSnippet: "Use install_playwright when the fallback fails and Playwright is missing.",
     promptGuidelines: [
       "Call this tool when Playwright is missing from the installed package runtime.",
       "If installation is not supported, explain the manual setup path instead.",
@@ -1267,10 +1267,10 @@ export default function registerWebSearchTool(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: "set-browser-fallback",
+    name: "set_browser_fallback",
     label: "Set Browser Fallback",
     description: "Save the path to a Chromium-family browser binary used by the Playwright fallback.",
-    promptSnippet: "Use set-browser-fallback when auto-detection cannot find a usable browser binary.",
+    promptSnippet: "Use set_browser_fallback when auto-detection cannot find a usable browser binary.",
     promptGuidelines: [
       "Ask the user for an explicit browser binary path only when automatic detection fails.",
       "Store the path and reuse it for future fallback browser sessions.",
@@ -1288,14 +1288,14 @@ export default function registerWebSearchTool(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: "web-search",
+    name: "web_search",
     label: "Web Search",
     description: "Search the web — tries SearXNG first (if available), then Lightpanda, then Playwright.",
-    promptSnippet: "Use web-search when you need current or source-backed web results.",
+    promptSnippet: "Use web_search when you need current or source-backed web results.",
     promptGuidelines: [
       "Prefer precise queries, then refine using site: or quoted phrases if the first pass is noisy.",
       "Treat the result as a browser-rendered page dump; inspect linked sources before answering definitively.",
-      "If Lightpanda is missing, call install-lightpanda first or explain the manual install path.",
+      "If Lightpanda is missing, call install_lightpanda first or explain the manual install path.",
     ],
     parameters: {
       type: "object",
@@ -1309,17 +1309,17 @@ export default function registerWebSearchTool(pi: ExtensionAPI) {
       if (!query) throw new Error("Query is required.");
       const template = process.env.WEBSEARCH_URL_TEMPLATE || "https://www.bing.com/search?q={query}";
       const searchUrl = template.replace("{query}", encodeURIComponent(query));
-      return fetchWithFallback("web-search", searchUrl, ctx, signal);
+      return fetchWithFallback("web_search", searchUrl, ctx, signal);
     },
   });
 
   pi.registerTool({
-    name: "open-url",
+    name: "open_url",
     label: "Open URL",
     description: "Open a specific URL — tries Lightpanda, then Playwright fallback.",
-    promptSnippet: "Use open-url when you already know the page URL and want to inspect it directly.",
+    promptSnippet: "Use open_url when you already know the page URL and want to inspect it directly.",
     promptGuidelines: [
-      "Prefer open-url after search when the user has a specific page in mind.",
+      "Prefer open_url after search when the user has a specific page in mind.",
       "If Lightpanda cannot render the page, the tool will try Playwright before failing.",
     ],
     parameters: {
@@ -1330,7 +1330,7 @@ export default function registerWebSearchTool(pi: ExtensionAPI) {
     },
     async execute(_id: string, params: OpenUrlParams, signal, _upd, ctx): Promise<ToolOutput> {
       if (signal?.aborted) return { content: [{ type: "text", text: "# Aborted" }], details: {} };
-      return fetchWithFallback("open-url", normalizeUrl(params.url), ctx, signal);
+      return fetchWithFallback("open_url", normalizeUrl(params.url), ctx, signal);
     },
   });
 }
